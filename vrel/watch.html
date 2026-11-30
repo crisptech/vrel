@@ -1,0 +1,378 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Vrel Training</title>
+<style>
+  :root {
+    color-scheme: light;
+    --surface-0: #f4f3f0;
+    --surface-1: #fcfcfb;
+    --surface-2: #f0efec;
+    --border: #e3e2de;
+    --grid: #ecebe7;
+    --text-primary: #0b0b0b;
+    --text-secondary: #52514e;
+    --text-muted: #7a7974;
+    --ref-line: #9a9993;
+    --series-1: #2a78d6;
+    --series-2: #eb6834;
+    --good: #0ca30c;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      color-scheme: dark;
+      --surface-0: #121211; --surface-1: #1a1a19; --surface-2: #222220; --border: #2e2e2c; --grid: #262624;
+      --text-primary: #f0efec; --text-secondary: #c3c2b7; --text-muted: #8f8e88; --ref-line: #6f6e69;
+      --series-1: #3987e5; --series-2: #d95926;
+    }
+  }
+  :root[data-theme="dark"] {
+    color-scheme: dark;
+    --surface-0: #121211; --surface-1: #1a1a19; --surface-2: #222220; --border: #2e2e2c; --grid: #262624;
+    --text-primary: #f0efec; --text-secondary: #c3c2b7; --text-muted: #8f8e88; --ref-line: #6f6e69;
+    --series-1: #3987e5; --series-2: #d95926;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--surface-0); color: var(--text-primary);
+    font: 15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif;
+  }
+  main { max-width: 1040px; margin: 0 auto; padding: 24px 16px 48px; }
+  header { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+  h1 { font-size: 22px; margin: 0; letter-spacing: -0.01em; }
+  h2 { font-size: 16px; margin: 0; }
+  .pill {
+    display: inline-flex; align-items: center; gap: 6px; padding: 2px 10px; border-radius: 999px;
+    border: 1px solid var(--border); background: var(--surface-1); color: var(--text-secondary); font-size: 12px;
+  }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--text-muted); }
+  .pill[data-state="training"] .dot { background: var(--good); animation: pulse 1.6s ease-in-out infinite; }
+  .pill[data-state="finished"] .dot { background: var(--good); }
+  @keyframes pulse { 50% { opacity: .35; } }
+  .card { background: var(--surface-1); border: 1px solid var(--border); border-radius: 12px; padding: 18px; margin-bottom: 16px; }
+  .headline { font-size: 19px; line-height: 1.5; margin: 14px 0 16px; max-width: 60em; }
+  .headline b { font-variant-numeric: tabular-nums; }
+  .how { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; }
+  .how .n { display: inline-grid; place-items: center; width: 22px; height: 22px; border-radius: 50%;
+            background: var(--surface-2); color: var(--text-secondary); font-size: 12px; font-weight: 700; margin-bottom: 6px; }
+  .how p { margin: 0; color: var(--text-secondary); font-size: 14px; }
+  .how p b { color: var(--text-primary); }
+  .progress-top { display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; color: var(--text-secondary); font-size: 14px; margin-bottom: 8px; }
+  .bar { height: 10px; border-radius: 5px; background: var(--grid); overflow: hidden; }
+  .bar > div { height: 100%; width: 0; background: var(--series-1); border-radius: 5px; transition: width .6s ease; }
+  .tiles { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin-bottom: 16px; }
+  .tile { margin: 0; }
+  .tile .label { color: var(--text-secondary); font-size: 13px; }
+  .tile .value { font-size: 30px; font-weight: 650; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; margin: 2px 0; }
+  .tile .note { color: var(--text-muted); font-size: 13px; }
+  .tile.main .value { color: var(--text-primary); }
+  .chart-head { display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: 8px; }
+  .legend { display: flex; gap: 16px; flex-wrap: wrap; color: var(--text-secondary); font-size: 13px; margin-top: 6px; }
+  .legend span { display: inline-flex; align-items: center; gap: 6px; }
+  .sw { width: 16px; height: 3px; border-radius: 2px; display: inline-block; }
+  .sw.ref { height: 0; border-top: 1.5px dashed var(--ref-line); }
+  .chart-wrap { position: relative; margin-top: 10px; }
+  svg { display: block; width: 100%; height: auto; overflow: visible; }
+  .axis text { fill: var(--text-muted); font-size: 11px; font-variant-numeric: tabular-nums; }
+  .tip {
+    position: absolute; pointer-events: none; background: var(--surface-1); border: 1px solid var(--border);
+    border-radius: 8px; padding: 8px 10px; font-size: 12px; box-shadow: 0 4px 16px rgba(0,0,0,.12);
+    min-width: 210px; opacity: 0; transition: opacity .1s;
+  }
+  .tip b { font-variant-numeric: tabular-nums; }
+  .tip .row { display: flex; justify-content: space-between; gap: 12px; color: var(--text-secondary); }
+  .tip .row i { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; }
+  .explain { color: var(--text-secondary); font-size: 14px; margin: 12px 0 0; }
+  .compare { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-top: 12px; }
+  .compare h3 { font-size: 13px; margin: 0 0 2px; color: var(--text-secondary); font-weight: 600; }
+  .meta { color: var(--text-muted); font-size: 12px; }
+  .prose {
+    font: 16px/1.6 Georgia, "Times New Roman", serif; white-space: pre-wrap; margin: 8px 0 0;
+    padding: 12px 14px; border-radius: 8px; background: var(--surface-2); min-height: 6em;
+  }
+  .prose .prompt { font-weight: 700; }
+  .prose.old { color: var(--text-secondary); }
+  details { margin-top: 12px; }
+  summary { cursor: pointer; color: var(--text-secondary); font-size: 14px; }
+  dl { margin: 10px 0 0; display: grid; grid-template-columns: max-content 1fr; gap: 6px 16px; font-size: 14px; }
+  dt { font-weight: 600; }
+  dd { margin: 0; color: var(--text-secondary); }
+  table { border-collapse: collapse; width: 100%; margin-top: 8px; font-size: 12px; font-variant-numeric: tabular-nums; }
+  th, td { text-align: right; padding: 4px 8px; border-bottom: 1px solid var(--grid); }
+  th { color: var(--text-secondary); font-weight: 600; }
+  @media (max-width: 720px) {
+    .how, .tiles, .compare { grid-template-columns: 1fr; }
+    dl { grid-template-columns: 1fr; }
+  }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>Watching Vrel learn to write</h1>
+    <span class="pill" id="state" data-state="waiting"><span class="dot"></span><span id="state-text">Waiting for training</span></span>
+  </header>
+  <p class="headline" id="headline">Waiting for training to start.</p>
+
+  <section class="card">
+    <h2>How Vrel learns</h2>
+    <div class="how" style="margin-top:12px">
+      <div><div class="n">1</div><p><b>It reads a passage</b> from one of 67 classic novels and, at every point, guesses the next piece of a word.</p></div>
+      <div><div class="n">2</div><p><b>It checks the real answer</b> and nudges its 14 million internal numbers so the right answer gets a bit more likely next time.</p></div>
+      <div><div class="n">3</div><p><b>It repeats this 6,000 times.</b> Each round covers 32 passages. Nobody tells it grammar or spelling; it works them out from reading.</p></div>
+    </div>
+  </section>
+
+  <section class="card">
+    <div class="progress-top"><span id="prog-text">Round 0 of 6,000</span><span id="eta">&nbsp;</span></div>
+    <div class="bar"><div id="prog-bar"></div></div>
+  </section>
+
+  <section class="tiles">
+    <div class="card tile main">
+      <div class="label">Words it's torn between now</div>
+      <div class="value" id="t-now">-</div>
+      <div class="note">When it guesses the next word, on pages it has never seen. Fewer is smarter.</div>
+    </div>
+    <div class="card tile">
+      <div class="label">When it started</div>
+      <div class="value" id="t-start">-</div>
+      <div class="note">Pure random guessing. It knew nothing.</div>
+    </div>
+    <div class="card tile">
+      <div class="label">Simple word-pair method</div>
+      <div class="value" id="t-bigram">-</div>
+      <div class="note" id="t-bigram-note">The bar to beat: just counting which word follows which.</div>
+    </div>
+  </section>
+
+  <section class="card">
+    <div class="chart-head"><h2>How unsure Vrel is, round by round</h2></div>
+    <div class="legend">
+      <span><i class="sw" style="background:var(--series-2)"></i>Pages it has never seen (the real test)</span>
+      <span><i class="sw" style="background:var(--series-1)"></i>Pages it studies</span>
+      <span><i class="sw ref"></i>Reference points</span>
+    </div>
+    <div class="chart-wrap" id="chart-wrap">
+      <svg id="chart" role="img" aria-label="How many words Vrel is torn between, by training round"></svg>
+      <div class="tip" id="tip"></div>
+    </div>
+    <p class="explain"><b>Down is good.</b> The line falls as Vrel gets less unsure about what comes next. If the orange line keeps falling too, Vrel is really learning how English works, not memorizing the books. The orange line is checked on the last few pages of every book, which it never studies. Hover over the chart for exact numbers.</p>
+  </section>
+
+  <section class="card">
+    <h2>Then and now</h2>
+    <p class="explain" style="margin-top:4px">Both start from the same opening line (in bold), and everything after it is Vrel's own writing. The right side updates as training goes on.</p>
+    <div class="compare">
+      <div><h3>Round 0: random numbers, no learning yet</h3><p class="prose old" id="step0"></p></div>
+      <div><h3 id="now-title">Now</h3><span class="meta" id="sample-meta">waiting for the first save</span><p class="prose" id="sample"></p></div>
+    </div>
+  </section>
+
+  <section class="card">
+    <details>
+      <summary>Words on this page, explained</summary>
+      <dl>
+        <dt>Round</dt><dd>One training step: Vrel reads 32 passages, checks every guess, and adjusts itself once.</dd>
+        <dt>Words it's torn between</dt><dd>How spread out its guesses are. "100" means it is about as unsure as picking among 100 equally likely words. Experts call this perplexity; the chart's hover also shows the raw "loss" score.</dd>
+        <dt>Pages it has never seen</dt><dd>The last 5% of every book is kept aside and never used for learning, so it is a fair test.</dd>
+        <dt>Word-pair method</dt><dd>A much simpler model that only looks at the previous word. Beating it shows Vrel uses more of the context.</dd>
+        <dt>Word piece (token)</dt><dd>Vrel reads text in chunks: whole common words like " the", or parts of rarer ones. It knows 8,192 of them.</dd>
+        <dt>Save (checkpoint)</dt><dd>Vrel's numbers are saved every 250 rounds. The "Now" writing sample comes from the latest save.</dd>
+      </dl>
+    </details>
+    <details>
+      <summary>Show the raw numbers as a table</summary>
+      <table id="table"></table>
+    </details>
+  </section>
+</main>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const TOKENS_PER_ROUND = 32 * 256;
+const css = (v) => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
+const words = (loss) => Math.round(Math.exp(loss));
+const num = (x) => x.toLocaleString();
+const big = (n) => n >= 1e6 ? `${(n / 1e6).toFixed(n >= 1e7 ? 0 : 1)} million` : num(n);
+let status = null, lastCkptStep = null, sampling = false;
+
+function duration(s) {
+  if (!isFinite(s) || s < 0) return "";
+  const m = Math.round(s / 60);
+  return m < 1 ? "under a minute" : m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${m % 60} min`;
+}
+
+function el(tag, attrs, parent) {
+  const n = document.createElementNS("http://www.w3.org/2000/svg", tag);
+  for (const k in attrs) n.setAttribute(k, attrs[k]);
+  if (parent) parent.appendChild(n);
+  return n;
+}
+
+function drawChart() {
+  const svg = $("chart");
+  svg.innerHTML = "";
+  if (!status) return;
+  const rows = status.rows;
+  const W = $("chart-wrap").clientWidth, H = Math.max(260, Math.min(380, W * 0.44));
+  const m = { l: 56, r: W < 560 ? 12 : 150, t: 14, b: 34 };
+  svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
+  const iw = W - m.l - m.r, ih = H - m.t - m.b;
+  // Plot on a log scale of "words torn between" (that is, the loss itself).
+  const losses = rows.flatMap(r => [r.train_loss, r.val_loss]);
+  if (status.bigram) losses.push(status.bigram);
+  const hi = Math.max(9.3, ...losses) + 0.1;
+  const lo = Math.max(0, Math.min(...losses, 9) - 0.5);
+  const X = s => m.l + (s / status.steps) * iw;
+  const Y = v => m.t + (1 - (v - lo) / (hi - lo)) * ih;
+
+  const g = el("g", { class: "axis" }, svg);
+  for (const t of [10, 30, 100, 300, 1000, 3000, 10000]) {
+    const v = Math.log(t);
+    if (v < lo || v > hi) continue;
+    el("line", { x1: m.l, x2: m.l + iw, y1: Y(v), y2: Y(v), stroke: css("--grid"), "stroke-width": 1 }, g);
+    el("text", { x: m.l - 8, y: Y(v) + 4, "text-anchor": "end" }, g).textContent = num(t);
+  }
+  el("text", { x: 0, y: 0, transform: `translate(12 ${m.t + ih / 2}) rotate(-90)`, "text-anchor": "middle" }, g).textContent = "words torn between";
+  const xStep = status.steps >= 4000 ? 1000 : status.steps >= 1000 ? 250 : 50;
+  for (let s = 0; s <= status.steps; s += xStep) {
+    el("text", { x: X(s), y: H - 14, "text-anchor": "middle" }, g).textContent = num(s);
+  }
+  el("text", { x: m.l + iw / 2, y: H, "text-anchor": "middle" }, g).textContent = "training round";
+
+  const refs = [];
+  if (rows.length) refs.push({ v: rows[0].val_loss, label: `Random guessing (${num(words(rows[0].val_loss))})` });
+  if (status.bigram) refs.push({ v: status.bigram, label: `Word-pair method (${num(words(status.bigram))})` });
+  for (const r of refs) {
+    el("line", { x1: m.l, x2: m.l + iw, y1: Y(r.v), y2: Y(r.v), stroke: css("--ref-line"), "stroke-width": 1.5, "stroke-dasharray": "5 4" }, svg);
+    const t = el("text", W < 560
+      ? { x: m.l + iw, y: Y(r.v) - 6, "text-anchor": "end", fill: css("--text-secondary"), "font-size": 11 }
+      : { x: m.l + iw + 8, y: Y(r.v) + 4, fill: css("--text-secondary"), "font-size": 11 }, svg);
+    t.textContent = r.label;
+  }
+
+  const series = [{ key: "train_loss", color: css("--series-1"), name: "Pages it studies" },
+                  { key: "val_loss", color: css("--series-2"), name: "Never-seen pages" }];
+  for (const s of series) {
+    if (!rows.length) break;
+    const d = rows.map((r, i) => `${i ? "L" : "M"}${X(r.step).toFixed(1)},${Y(r[s.key]).toFixed(1)}`).join("");
+    el("path", { d, fill: "none", stroke: s.color, "stroke-width": 2, "stroke-linejoin": "round", "stroke-linecap": "round" }, svg);
+  }
+  if (rows.length) {
+    const last = rows[rows.length - 1];
+    for (const s of series) {
+      el("circle", { cx: X(last.step), cy: Y(last[s.key]), r: 4, fill: s.color, stroke: css("--surface-1"), "stroke-width": 2 }, svg);
+    }
+  }
+
+  const cross = el("line", { y1: m.t, y2: m.t + ih, stroke: css("--text-muted"), "stroke-width": 1, opacity: 0 }, svg);
+  const dots = series.map(s => el("circle", { r: 4, fill: s.color, stroke: css("--surface-1"), "stroke-width": 2, opacity: 0 }, svg));
+  const hit = el("rect", { x: m.l, y: 0, width: iw, height: H, fill: "transparent" }, svg);
+  const tip = $("tip");
+  hit.addEventListener("mousemove", (evt) => {
+    if (!rows.length) return;
+    const rect = svg.getBoundingClientRect();
+    const px = (evt.clientX - rect.left) * (W / rect.width);
+    const step = (px - m.l) / iw * status.steps;
+    let best = rows[0];
+    for (const r of rows) if (Math.abs(r.step - step) < Math.abs(best.step - step)) best = r;
+    cross.setAttribute("x1", X(best.step)); cross.setAttribute("x2", X(best.step)); cross.setAttribute("opacity", 1);
+    series.forEach((s, i) => { dots[i].setAttribute("cx", X(best.step)); dots[i].setAttribute("cy", Y(best[s.key])); dots[i].setAttribute("opacity", 1); });
+    tip.innerHTML = `<div><b>Round ${num(best.step)}</b></div>` +
+      series.slice().reverse().map(s => `<div class="row"><span><i style="background:${s.color}"></i>${s.name}</span><b>${num(words(best[s.key]))} words</b></div>`).join("") +
+      `<div class="row" style="margin-top:4px"><span>Raw loss (never-seen)</span><b>${best.val_loss.toFixed(3)}</b></div>`;
+    const left = (X(best.step) / W) * rect.width;
+    tip.style.left = Math.min(rect.width - 220, Math.max(0, left + 12)) + "px";
+    tip.style.top = "8px";
+    tip.style.opacity = 1;
+  });
+  hit.addEventListener("mouseleave", () => { tip.style.opacity = 0; cross.setAttribute("opacity", 0); dots.forEach(d => d.setAttribute("opacity", 0)); });
+}
+
+function render() {
+  const rows = status.rows, last = rows[rows.length - 1], first = rows[0];
+  const stateText = { training: "Training now", finished: "Finished", waiting: "Waiting for training" }[status.state];
+  $("state").dataset.state = status.state; $("state-text").textContent = stateText;
+  const step = last ? last.step : 0;
+  $("prog-text").textContent = `Round ${num(step)} of ${num(status.steps)}`;
+  $("prog-bar").style.width = `${Math.min(100, 100 * step / status.steps)}%`;
+  if (rows.length >= 2 && status.state === "training") {
+    const a = rows[1];
+    const per = (last.elapsed_s - a.elapsed_s) / Math.max(1, last.step - a.step);
+    $("eta").textContent = `about ${duration(per * (status.steps - step) - (status.log_age_s || 0))} to go`;
+  } else $("eta").textContent = status.state === "finished" && last ? `finished in ${duration(last.elapsed_s)}` : "";
+
+  if (last) {
+    const now = words(last.val_loss), start = words(first.val_loss);
+    $("t-now").textContent = num(now);
+    $("t-start").textContent = num(start);
+    const read = big(step * TOKENS_PER_ROUND);
+    let line = step === 0
+      ? `Vrel hasn't learned anything yet. It is guessing at random among about <b>${num(start)}</b> words.`
+      : `Vrel has read <b>${read}</b> word pieces so far. When it guesses the next word on pages it has never seen, it is now torn between about <b>${num(now)}</b> words, down from <b>${num(start)}</b> when it started.`;
+    if (status.bigram) {
+      const b = words(status.bigram);
+      $("t-bigram").textContent = num(b);
+      $("t-bigram-note").textContent = last.val_loss < status.bigram
+        ? `Vrel beats it: ${num(now)} vs. ${num(b)}.` : "The bar to beat: just counting which word follows which.";
+      if (step > 0) line += last.val_loss < status.bigram
+        ? ` That already beats the simple word-pair method (${num(b)}).`
+        : ` Next goal: beat the simple word-pair method (${num(b)}).`;
+    }
+    if (status.state === "finished") {
+      line = `Done. Vrel read <b>${read}</b> word pieces. On pages it never studied, it ended up torn between about <b>${num(now)}</b> words when guessing the next one, down from <b>${num(start)}</b> at the start.`;
+      if (status.bigram) line += last.val_loss < status.bigram
+        ? ` It beats the simple word-pair method (${num(words(status.bigram))}).` : "";
+    }
+    $("headline").innerHTML = line;
+  }
+  $("table").innerHTML = "<tr><th>Round</th><th>Studied: loss</th><th>Never seen: loss</th><th>Never seen: words torn between</th><th>Word pieces/s</th></tr>" +
+    rows.map(r => `<tr><td>${num(r.step)}</td><td>${r.train_loss.toFixed(3)}</td><td>${r.val_loss.toFixed(3)}</td><td>${num(words(r.val_loss))}</td><td>${num(Math.round(r.tokens_per_s))}</td></tr>`).join("");
+  drawChart();
+}
+
+function setProse(node, prompt, text) {
+  // The books are hard-wrapped at ~70 characters, so Vrel learned to wrap too.
+  // For reading, join wrapped lines and keep the blank-line paragraph breaks.
+  text = text.replace(/([^\n])\n(?!\n)/g, "$1 ").replace(/ {2,}/g, " ");
+  node.innerHTML = "";
+  const b = document.createElement("span"); b.className = "prompt"; b.textContent = prompt;
+  node.append(b, document.createTextNode(text));
+}
+
+async function refreshSample() {
+  const last = status && status.rows.length ? status.rows[status.rows.length - 1].step : null;
+  if (sampling || last === lastCkptStep) return;
+  sampling = true;
+  $("sample-meta").textContent = "Vrel is writing...";
+  try {
+    const s = await (await fetch("/api/sample")).json();
+    if (s.step0) setProse($("step0"), s.prompt, s.step0.slice(s.prompt.length));
+    if (s.text != null) {
+      setProse($("sample"), s.prompt, s.text);
+      $("now-title").textContent = `Round ${num(s.step)}: after reading ${big(s.step * TOKENS_PER_ROUND)} word pieces`;
+      $("sample-meta").textContent = "";
+      lastCkptStep = s.step;
+    } else $("sample-meta").textContent = "waiting for the first save";
+  } catch { $("sample-meta").textContent = "could not reach the dashboard"; }
+  sampling = false;
+}
+
+async function tick() {
+  try {
+    status = await (await fetch("/api/status")).json();
+    render();
+    refreshSample();
+  } catch {
+    $("state-text").textContent = "Dashboard stopped";
+  }
+}
+window.addEventListener("resize", drawChart);
+tick();
+setInterval(tick, 3000);
+</script>
+</body>
+</html>

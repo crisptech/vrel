@@ -1,0 +1,32 @@
+# Downloaded and generated data (books.txt is tracked)
+data/*
+!data/books.txt
+
+# Training output and exported models
+checkpoints/
+runs/
+models/
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.cache/
+dist/
+build/
+*.egg-info/
+
+# Secrets
+.env*
+!.env.example
+*.key
+*.pem
+
+# Editor / OS
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+*.log
+*.tmp
