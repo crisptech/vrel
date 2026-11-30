@@ -27,6 +27,9 @@ RUNS = {
     "tiny": {**BOOKS, "ckpt": ROOT / "checkpoints" / "tiny", "steps": 200, "eval_every": 50},
     "stories": STORIES,
     "stories-tiny": {**STORIES, "ckpt": ROOT / "checkpoints" / "stories-tiny", "steps": 200, "eval_every": 50},
+    # Half the size of "stories", learning from the trained "stories" model as well as from the text.
+    "mini": {**STORIES, "ckpt": ROOT / "checkpoints" / "mini", "teacher": ROOT / "checkpoints" / "stories" / "vrel.pt",
+             "distill": 0.5, "model_name": "Vrel Mini"},
 }
 DEFAULT = "stories"
 
@@ -91,11 +94,17 @@ def cmd_train(a):
     from .train import train
 
     r = RUNS[a.preset]
-    summary = train(data_dir=r["data"], out_dir=r["ckpt"], run_dir=ROOT / "runs" / a.preset, preset=a.preset,
+    name = a.name or a.preset
+    out_dir = r["ckpt"] if not a.name else ROOT / "checkpoints" / a.name
+    teacher = None if a.teacher == "none" else (a.teacher or r.get("teacher"))
+    if teacher and not Path(teacher).exists():
+        sys.exit(f"teacher checkpoint {teacher} not found. Train it first, or pass --teacher none.")
+    summary = train(data_dir=r["data"], out_dir=out_dir, run_dir=ROOT / "runs" / name, preset=a.preset,
                     steps=a.steps or r["steps"], batch_size=a.batch_size or r["batch"], lr=a.lr or r["lr"],
                     min_lr=(a.lr or r["lr"]) / 10, warmup=r["warmup"], eval_every=a.eval_every or r["eval_every"],
                     resume=a.resume, prompt=r["prompt"],
-                    about={"dataset": r["dataset"], "trained_on": r["trained_on"]})
+                    about={"dataset": r["dataset"], "trained_on": r["trained_on"]}, teacher=teacher,
+                    distill=r.get("distill", 0.5) if a.distill is None else a.distill)
     print(json.dumps(summary, indent=2))
 
 
@@ -130,22 +139,35 @@ def cmd_stats(a):
                       "tokenizer": ck["tokenizer"], "summary": ck.get("extra", {})}, indent=2))
 
 
+def export_dir(preset):
+    """models/vrel-<version>, or models/vrel-mini-<version> for Vrel Mini, so exports never overwrite each other."""
+    name = RUNS[preset].get("model_name", "Vrel")
+    return ROOT / "models" / f"{name.lower().replace(' ', '-')}-{__version__}"
+
+
 def cmd_export(a):
     import torch
 
     ckpt, tok = _paths(a)
     ck = torch.load(ckpt, map_location="cpu", weights_only=True)
-    out = Path(a.out or ROOT / "models" / f"vrel-{__version__}")
+    out = Path(a.out or export_dir(a.preset))
     if out.exists():
         shutil.rmtree(out)
     (out / "vrel").mkdir(parents=True)
     for src in (ROOT / "vrel").glob("*.py"):  # self-contained: the code travels with the weights
         shutil.copy2(src, out / "vrel" / src.name)
-    torch.save({k: ck[k] for k in ("model", "config", "step", "val_loss", "tokenizer", "extra")}, out / "vrel.pt")
+    keep = {k: ck[k] for k in ("config", "step", "val_loss", "tokenizer", "extra")}
+    if a.format == "int8":
+        from .quant import quantize
+
+        keep["model_int8"] = quantize(ck["model"])
+    else:
+        keep["model"] = ck["model"]
+    torch.save(keep, out / "vrel.pt")
     shutil.copy2(tok, out / "tokenizer.json")
     extra = ck.get("extra", {})
     manifest = {
-        "name": "Vrel",
+        "name": RUNS[a.preset].get("model_name", "Vrel"),
         "version": __version__,
         "kind": "text-generator",
         "entry": "vrel.generate:load",
@@ -201,12 +223,17 @@ def main(argv=None):
 
     s = sub.add_parser("train", help="train Vrel")
     s.add_argument("--preset", choices=presets, default=DEFAULT,
-                   help="stories (0.2, default), small (0.1 books), or a -tiny version for a quick test")
+                   help="stories (0.2, default), mini (half the size, learns from stories), small (0.1 books), "
+                        "or a -tiny version for a quick test")
     s.add_argument("--steps", type=int, default=None, help="training rounds (default depends on the preset)")
     s.add_argument("--batch-size", type=int, default=None)
     s.add_argument("--lr", type=float, default=None, help="peak learning rate")
     s.add_argument("--eval-every", type=int, default=None)
     s.add_argument("--resume", action="store_true", help="continue from the preset's last.pt")
+    s.add_argument("--teacher", default=None,
+                   help="checkpoint to learn from as well as the text (mini uses the stories model); 'none' to skip")
+    s.add_argument("--distill", type=float, default=None, help="share of the loss from the teacher, 0 to 1 (default 0.5)")
+    s.add_argument("--name", default=None, help="save under runs/NAME and checkpoints/NAME instead of the preset's folders")
     s.set_defaults(fn=cmd_train)
 
     s = sub.add_parser("watch", help="live training dashboard in your browser")
@@ -229,7 +256,9 @@ def main(argv=None):
             s.add_argument("--top-k", type=int, default=50, help="only sample from the k likeliest tokens")
             s.add_argument("--seed", type=int, default=None, help="same seed + prompt = same text")
         if name == "export":
-            s.add_argument("--out", default=None, help="output folder (default models/vrel-<version>)")
+            s.add_argument("--out", default=None, help="output folder (default models/vrel-<version>, or models/vrel-mini-<version> for mini)")
+            s.add_argument("--format", choices=("int8", "float32"), default="int8",
+                           help="int8 (default) is a quarter of the size with the same quality")
         s.set_defaults(fn=fn)
 
     a = p.parse_args(argv)

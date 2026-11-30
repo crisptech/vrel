@@ -246,3 +246,18 @@ def test_strip_gutenberg_wrapped_marker():
     raw = ("*** START OF THE PROJECT GUTENBERG EBOOK THE ADVENTURES OF SHERLOCK\nHOLMES ***\n\nChapter I\n"
            "*** END OF THE PROJECT GUTENBERG EBOOK THE ADVENTURES OF SHERLOCK HOLMES ***\n")
     assert strip_gutenberg(raw) == "Chapter I\n"
+
+
+def test_prompt_starts_as_a_new_story(tmp_path):
+    # Training text separates stories with the end-of-text token. Without it in front, the model can read
+    # the prompt as the middle of a story, even as someone's speech, and close a quote that never opened.
+    tok, _ = make_model(tmp_path)
+    for arch in ("gpt2", "v2"):
+        torch.manual_seed(0)
+        m = Vrel(Config(vocab_size=tok.vocab_size, context=32, n_layer=1, n_head=2, d_model=32, dropout=0.0,
+                        arch=arch))
+        seen = []
+        real = m.forward
+        m.forward = lambda idx, *a, **k: (seen.append(idx[0].tolist()), real(idx, *a, **k))[1]
+        sample(m, tok, "The quick", max_tokens=3, seed=1)
+        assert seen[0] == [tok.eot_id] + tok.encode("The quick")

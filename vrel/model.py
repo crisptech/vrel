@@ -33,6 +33,8 @@ PRESETS = {
     "tiny": Config(context=128, n_layer=2, n_head=2, d_model=128, dropout=0.0),
     "stories": Config(vocab_size=4096, context=512, n_layer=8, n_head=8, d_model=512, dropout=0.0, arch="v2"),
     "stories-tiny": Config(vocab_size=4096, context=128, n_layer=2, n_head=2, d_model=128, dropout=0.0, arch="v2"),
+    # Half the size of "stories" (14.0M parameters), meant to learn from it as a teacher.
+    "mini": Config(vocab_size=4096, context=512, n_layer=7, n_head=6, d_model=384, dropout=0.0, arch="v2"),
 }
 
 
@@ -56,6 +58,22 @@ def cross_entropy(logits, targets):
     """Average negative log-probability of the correct next token."""
     logp = log_softmax(logits.float(), dim=-1)
     return -logp.gather(-1, targets.unsqueeze(-1)).squeeze(-1).mean()
+
+
+def distill_loss(logits, teacher_logits, targets, weight):
+    """Learn from the real next token and from a teacher model's guesses at the same time.
+
+    The teacher gives a full spread of likely next tokens, not just the one that happened, which is
+    much richer to learn from. `weight` is the share of the loss that comes from the teacher (0 to 1).
+    The teacher part is the KL divergence: how far our spread is from the teacher's.
+    """
+    logp = log_softmax(logits.float(), dim=-1)
+    hard = -logp.gather(-1, targets.unsqueeze(-1)).squeeze(-1).mean()
+    if weight <= 0:
+        return hard
+    t_logp = log_softmax(teacher_logits.float(), dim=-1)
+    kl = (t_logp.exp() * (t_logp - logp)).sum(dim=-1).mean()
+    return (1 - weight) * hard + weight * kl
 
 
 def gelu(x):

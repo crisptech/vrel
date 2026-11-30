@@ -8,6 +8,7 @@ from pathlib import Path
 import torch
 
 from .model import Config, Vrel, softmax
+from .quant import dequantize
 from .tokenizer import Tokenizer
 
 
@@ -21,7 +22,8 @@ def load_model(ckpt_path, device=None):
     device = pick_device(device)
     ckpt = torch.load(ckpt_path, map_location=device, weights_only=True)
     model = Vrel(Config(**ckpt["config"])).to(device)
-    model.load_state_dict(ckpt["model"])
+    # Exports store 8-bit weights ("model_int8"); training checkpoints store float32 ("model").
+    model.load_state_dict(dequantize(ckpt["model_int8"]) if "model_int8" in ckpt else ckpt["model"])
     model.eval()
     return model, ckpt
 
@@ -33,7 +35,7 @@ def sample(model, tok, prompt="", max_tokens=200, temperature=0.8, top_k=50, see
     device = next(model.parameters()).device
     was_training = model.training
     model.eval()
-    ids = tok.encode(prompt) if prompt else [tok.eot_id]
+    ids = [tok.eot_id] + tok.encode(prompt)  # start a new story, as in training
     idx = torch.tensor([ids], dtype=torch.long, device=device)
     gen = torch.Generator(device=device)
     gen.manual_seed(seed if seed is not None else int.from_bytes(os.urandom(8), "little") >> 1)

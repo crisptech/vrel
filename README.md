@@ -18,6 +18,8 @@ problem and an ending.
 | Rotary position encoding (RoPE) | `vrel/model.py` |
 | Causal self-attention, with our own memory-saving backward pass, and transformer blocks | `vrel/model.py` |
 | KV cache for fast generation | `vrel/model.py`, `vrel/generate.py` |
+| Learning from a bigger Vrel (distillation) | `vrel/model.py`, `vrel/train.py` |
+| 8-bit weight storage | `vrel/quant.py` |
 | AdamW optimizer, gradient clipping, learning-rate schedule | `vrel/optim.py` |
 | Training loop, evaluation, checkpoints | `vrel/train.py` |
 | Text sampling (temperature, top-k, streaming) | `vrel/generate.py` |
@@ -30,17 +32,18 @@ in. The tests do use PyTorch's versions as a reference, to prove our math gives 
 
 ## Model
 
-| | Vrel 0.2 | Vrel 0.1 |
-|---|---|---|
-| Parameters | 27,795,968 | 13,891,584 |
-| Layers / heads / width | 8 / 8 / 512 | 6 / 6 / 384 |
-| Context | 512 tokens | 256 tokens |
-| Vocabulary | 4,096 tokens | 8,192 tokens |
-| Design | RMSNorm, rotary positions, SwiGLU, no biases, KV cache | GPT-2 style: layer norm, learned positions, GELU |
-| Training data | TinyStories: 2,717,495 short stories, 552.6M tokens | 67 public-domain novels, 14.2M tokens |
-| Preset | `stories` (default) | `small` |
+| | Vrel Mini | Vrel 0.2 | Vrel 0.1 |
+|---|---|---|---|
+| Parameters | 13,964,928 | 27,795,968 | 13,891,584 |
+| Layers / heads / width | 7 / 6 / 384 | 8 / 8 / 512 | 6 / 6 / 384 |
+| Context | 512 tokens | 512 tokens | 256 tokens |
+| Vocabulary | 4,096 tokens | 4,096 tokens | 8,192 tokens |
+| Design | same as 0.2 | RMSNorm, rotary positions, SwiGLU, no biases, KV cache | GPT-2 style: layer norm, learned positions, GELU |
+| Training data | TinyStories, with Vrel 0.2 as its teacher | TinyStories: 2,717,495 short stories, 552.6M tokens | 67 public-domain novels, 14.2M tokens |
+| Exported size (8-bit) | 14.2 MB | 28.1 MB | 14.2 MB |
+| Preset | `mini` | `stories` (default) | `small` |
 
-## Results (v0.2.0)
+## Results
 
 Measured on held-out text: 27,630 stories Vrel never trains on (5.58M tokens). Lower is better. Perplexity is
 roughly "how many words the model is torn between" when it guesses the next one.
@@ -50,6 +53,7 @@ roughly "how many words the model is torn between" when it guesses the next one.
 | Random weights (before training) | 8.436 | 4,611 |
 | Bigram baseline (counts which token follows which) | 3.514 | 33.6 |
 | **Vrel v0.2.0** | **1.278** | **3.6** |
+| **Vrel Mini (v0.3.0)**, half the size | **1.303** | **3.7** |
 
 | Training run | |
 |---|---|
@@ -103,6 +107,51 @@ math, so the cache barely changes it there.
 The trained weights are not stored in this repo. Run the steps under Usage to train your own copy (about 2.5 hours
 on an RTX 4060).
 
+## Vrel Mini: half the size, nearly the same (v0.3.0)
+
+Vrel Mini has half of Vrel 0.2's numbers (14.0M instead of 27.8M) and writes stories almost as well. It reads the
+same stories as 0.2, but it also learns from 0.2 itself. For every word, 0.2 does not just say "the next word was
+*dog*". It says "*dog* most likely, *cat* close behind, *car* unlikely", which teaches far more per round than the
+right answer alone. This is called distillation. The teacher is our own model, so Mini is still 100% ours.
+
+The teacher is what makes the small size work. The same 14M model trained for 2,000 rounds reached perplexity 6.0
+on the stories alone and 5.4 with 0.2 as its teacher.
+
+Mini against 0.2, measured on the same machine in the same run:
+
+| | Vrel Mini | Vrel 0.2 |
+|---|---|---|
+| Validation loss (27,630 held-out stories) | 1.303 (perplexity 3.7) | 1.278 (perplexity 3.6) |
+| Exported folder, 8-bit | 14.2 MB | 28.1 MB |
+| Generation speed, GPU (RTX 4060) | 148.2 tokens/s | 139.0 tokens/s |
+| Generation speed, CPU (4 threads) | 169.8 tokens/s | 125.9 tokens/s |
+| Stray closing quotes (8 prompts, 10 seeds) | 0 of 80 | 1 of 80 |
+| 12-word runs found word for word in training data | 8.7% | 9.3% |
+| 8-word runs found word for word in training data | 27.3% | 34.7% |
+| Training | 2 h 13 min at 20,567 tokens/s, 3.2 GB GPU memory | 2 h 19 min at 19,574 tokens/s, 3.8 GB |
+
+Speed is the median of 3 runs of 400 tokens, one story at a time, with the KV cache. Real held-out stories score
+9.3% on the 12-word check, so neither model copies more than real stories share with each other.
+
+A Mini story (seed 3):
+
+> **The dog found a box in the park.** He wanted to see what was inside. He barked and ran around the box, trying to
+> open it. But he couldn't get it out. Then, he saw a ball. He wanted to play with it. He tried to kick it with his
+> feet, but the ball was too big. He tried again, but still couldn't reach. The dog kept trying and eventually he
+> got the ball. He was very happy! Now he could play with his new ball.
+
+It makes the same kinds of mistakes as 0.2, slightly more often: a sentence that does not follow ("They went home
+and Tom played with his friends, and his knee did not heal anymore"), or a mom who calls her daughter "the best
+sister ever".
+
+To train it, train Vrel 0.2 first (it is the teacher), then Mini:
+
+```powershell
+python -m vrel train
+python -m vrel train --preset mini   # about 2.3 hours on an RTX 4060
+python -m vrel generate --preset mini --prompt "Once upon a time"
+```
+
 ### Vrel 0.1
 
 The first version read 67 public-domain novels. It reached a validation loss of 3.637 (perplexity 38.0) against
@@ -147,6 +196,7 @@ sample runs on the CPU, so it does not slow training. It updates every 3 seconds
 Every command takes `--preset` to pick which model it works on:
 
 - `stories` (default): Vrel 0.2 on TinyStories.
+- `mini`: Vrel Mini, half the size, learning from the trained `stories` model.
 - `small`: Vrel 0.1 on the public-domain books. Get the data with `python -m vrel prepare`, then
   `python -m vrel tokenizer`.
 - `stories-tiny` and `tiny`: very small versions for a quick test (200 steps, under a minute). They save to their
@@ -160,11 +210,18 @@ Useful options:
 
 - `stories --vocab 4096 --workers 6`: tokenizer size and how many processes encode the stories.
 - `train --resume`: continue from the preset's `last.pt`.
+- `train --teacher <checkpoint> --distill 0.5`: also learn from a trained Vrel's guesses. `--distill` is how much
+  of the lesson comes from the teacher (0 to 1); `--teacher none` trains on the text alone. The teacher must use the
+  same tokenizer.
+- `train --name <name>`: save the run under `runs/<name>` and `checkpoints/<name>`, so a trial never overwrites a
+  preset's model.
 - `generate --temperature 0.8 --top-k 50 --max-tokens 200 --seed 1`: lower temperature is safer, higher is wilder;
   the same seed and prompt always give the same text.
 - `stats`: show what is inside a checkpoint.
-- `export`: write `models/vrel-<version>/`, a self-contained folder (code, weights, tokenizer, `model.json`) that
-  other apps can load.
+- `export`: write `models/vrel-<version>/` (or `models/vrel-mini-<version>/` for Mini), a self-contained folder
+  (code, weights, tokenizer, `model.json`) that other apps can load. Weights are stored as 8-bit numbers, a quarter
+  of the size: on Vrel 0.2 the validation loss went from 1.2779 to 1.2780, and on Mini from 1.3034 to 1.3035.
+  `--format float32` keeps the full size.
 
 Run `python -m vrel <command> --help` for every option.
 
@@ -179,5 +236,6 @@ python -m pytest -q
 MIT, see `LICENSE`.
 
 Vrel 0.2 is trained on TinyStories (Ronen Eldan and Yuanzhi Li, 2023, "TinyStories: How Small Can Language Models
-Be and Still Speak Coherent English?"), released under CDLA-Sharing-1.0. The stories are not included in this repo;
+Be and Still Speak Coherent English?"), released under CDLA-Sharing-1.0. The stories were written by GPT-4; Vrel learns only from the text, never from
+another model's weights. The stories are not included in this repo;
 `python -m vrel stories --download` fetches them. Vrel 0.1's training books are public domain in the US.

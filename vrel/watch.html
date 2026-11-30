@@ -120,7 +120,7 @@
     <h2>How Vrel learns</h2>
     <div class="how" style="margin-top:12px">
       <div><div class="n">1</div><p><b>It reads a passage</b> from <span class="ab-dataset">its training text</span> and, at every point, guesses the next piece of a word.</p></div>
-      <div><div class="n">2</div><p><b>It checks the real answer</b> and nudges its <span class="ab-params">millions of</span> internal numbers so the right answer gets a bit more likely next time.</p></div>
+      <div><div class="n">2</div><p><b>It checks the real answer</b> and nudges its <span class="ab-params">millions of</span> internal numbers so the right answer gets a bit more likely next time.<span class="ab-teacher" hidden> It also compares its guesses with those of a bigger Vrel (<span class="ab-teacher-params"></span>) that has already learned, which shows it not just the right word but which other words were close.</span></p></div>
       <div><div class="n">3</div><p><b>It repeats this <span class="ab-steps">thousands of</span> times.</b> Each round covers <span class="ab-batch">a batch of</span> passages. Nobody tells it grammar or spelling; it works them out from reading.</p></div>
     </div>
   </section>
@@ -299,6 +299,8 @@ function fillAbout(a) {
   if (a.batch) set("ab-batch", num(a.batch));
   set("ab-steps", num(status.steps));
   if (a.tokens_per_step) TOKENS_PER_ROUND = a.tokens_per_step;
+  document.querySelectorAll(".ab-teacher").forEach(n => n.hidden = !a.teacher_params);
+  if (a.teacher_params) set("ab-teacher-params", `${Math.round(a.teacher_params / 1e6)} million numbers`);
 }
 
 function render() {

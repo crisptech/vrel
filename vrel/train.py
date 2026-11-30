@@ -11,8 +11,8 @@ import numpy as np
 import torch
 
 from .data import load_bin
-from .generate import sample
-from .model import Vrel, make_config
+from .generate import load_model, sample
+from .model import Vrel, distill_loss, make_config
 from .optim import AdamW, clip_grad_norm, lr_at, param_groups
 from .tokenizer import Tokenizer
 
@@ -87,7 +87,10 @@ def save_checkpoint(path, model, opt, step, val_loss, tok, extra=None, with_opti
 
 def train(data_dir="data", out_dir="checkpoints", run_dir="runs", preset="small", steps=6000,
           batch_size=32, lr=6e-4, min_lr=6e-5, warmup=200, weight_decay=0.1, grad_clip=1.0,
-          eval_every=250, seed=1337, resume=False, prompt="It was a dark and stormy night", about=None, log=print):
+          eval_every=250, seed=1337, resume=False, prompt="It was a dark and stormy night", about=None,
+          teacher=None, distill=0.5, log=print):
+    """teacher: path to a trained checkpoint (same tokenizer) for this model to learn from as well as the
+    text. distill: the share of the loss that comes from the teacher's guesses."""
     device = "cuda" if torch.cuda.is_available() else "cpu"
     torch.set_num_threads(4)  # keep CPU use modest; the GPU does the heavy work
     torch.manual_seed(seed)
@@ -102,6 +105,15 @@ def train(data_dir="data", out_dir="checkpoints", run_dir="runs", preset="small"
 
     cfg = make_config(preset, vocab_size=tok.vocab_size)
     model = Vrel(cfg).to(device)
+    teach = None
+    if teacher:
+        teach, t_ck = load_model(teacher, device)
+        if t_ck.get("tokenizer") != tok.fingerprint():
+            raise ValueError("the teacher was trained with a different tokenizer")
+        if teach.cfg.context < cfg.context:
+            raise ValueError("the teacher's context is shorter than this model's")
+        for p in teach.parameters():
+            p.requires_grad_(False)
     opt = AdamW(param_groups(model, weight_decay), lr=lr)
     start_step, best_val = 0, math.inf
     last_path, best_path = out_dir / "last.pt", out_dir / "vrel.pt"
@@ -115,6 +127,8 @@ def train(data_dir="data", out_dir="checkpoints", run_dir="runs", preset="small"
         log(f"resumed from step {start_step}")
 
     about = dict(about or {})
+    if teach is not None:
+        about.update(teacher=str(Path(teacher).name), teacher_params=teach.num_params(), distill=distill)
     run_info = {"preset": preset, "params": model.num_params(), "batch": batch_size, "context": cfg.context,
                 "steps": steps, "tokens_per_step": batch_size * cfg.context, "prompt": prompt, **about}
     (run_dir / "run.json").write_text(json.dumps(run_info, indent=2), encoding="utf-8")
@@ -159,7 +173,13 @@ def train(data_dir="data", out_dir="checkpoints", run_dir="runs", preset="small"
         x, y = get_batch(train_data, batch_size, cfg.context, rng, device)
         t0 = time.time()
         with autocast(device):
-            _, loss = model(x, y)
+            if teach is None:
+                _, loss = model(x, y)
+            else:
+                with torch.no_grad():
+                    t_logits, _ = teach(x)
+                logits, _ = model(x)
+                loss = distill_loss(logits, t_logits, y, distill)
         loss.backward()
         clip_grad_norm(model.parameters(), grad_clip)
         opt.step()
@@ -187,8 +207,9 @@ def train(data_dir="data", out_dir="checkpoints", run_dir="runs", preset="small"
         "tokens_per_s": tokens_done / train_time if train_time else 0.0,
         "peak_gpu_mb": torch.cuda.max_memory_allocated() / 2**20 if device == "cuda" else 0.0,
     }
-    if about.get("trained_on"):
-        summary["trained_on"] = about["trained_on"]
+    for key in ("trained_on", "teacher", "teacher_params", "distill"):
+        if key in about:
+            summary[key] = about[key]
     best["extra"] = summary
     torch.save(best, best_path)
     log(f"done: best step {best['step']}, val loss {final_val:.4f} (perplexity {math.exp(final_val):.1f})")
