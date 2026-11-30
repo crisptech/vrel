@@ -13,7 +13,8 @@ BANNED = [
     r"nn\.Embedding", r"nn\.Linear", r"nn\.GELU", r"nn\.Dropout", r"nn\.CrossEntropyLoss",
     r"torch\.optim", r"clip_grad_norm_", r"torch\.nn\.functional", r"\bF\.", r"torch\.softmax",
     r"\.softmax\(", r"layer_norm", r"cross_entropy\(.*reduction", r"import transformers",
-    r"from transformers", r"tiktoken", r"sentencepiece", r"tokenizers", r"huggingface", r"from_pretrained",
+    r"from transformers", r"tiktoken", r"sentencepiece", r"tokenizers", r"huggingface_hub",
+    r"^\s*(import|from)\s+datasets\b", r"from_pretrained",
 ]
 
 
@@ -29,5 +30,12 @@ def test_no_borrowed_building_blocks():
 
 
 def test_banned_list_actually_catches_things():
-    assert re.search(r"nn\.Linear", "self.fc = nn.Linear(3, 4)")
-    assert re.search(r"torch\.optim", "opt = torch.optim.AdamW(params)")
+    def caught(line):
+        return any(re.search(p, line) for p in BANNED)
+
+    assert caught("self.fc = nn.Linear(3, 4)")
+    assert caught("opt = torch.optim.AdamW(params)")
+    assert caught("from huggingface_hub import hf_hub_download")
+    assert caught("from datasets import load_dataset")
+    assert caught("model = AutoModel.from_pretrained('gpt2')")
+    assert not caught('BASE_URL = "https://huggingface.co/datasets/roneneldan/TinyStories/resolve/main/"')

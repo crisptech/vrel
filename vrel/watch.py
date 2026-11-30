@@ -1,6 +1,6 @@
 """Live training dashboard: python -m vrel watch, then open http://127.0.0.1:8777
 
-Reads what training already writes (runs/<preset>/log.csv and checkpoints/last.pt).
+Reads what training already writes (runs/<preset>/log.csv and run.json, and the preset's last.pt).
 The "what Vrel writes right now" sample runs on the CPU so it never slows the GPU.
 """
 
@@ -13,15 +13,15 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 PAGE = Path(__file__).with_name("watch.html")
-PROMPT = "It was a dark and stormy night"
+DEFAULT_ABOUT = {"prompt": "It was a dark and stormy night", "dataset": "67 public-domain novels",
+                 "params": 13891584, "batch": 32, "tokens_per_step": 32 * 256}
 
 
 class Dashboard:
-    def __init__(self, root, preset="small", steps=6000):
-        self.root = Path(root)
-        self.run_dir = self.root / "runs" / preset
-        self.data_dir = self.root / "data"
-        self.last_ckpt = self.root / "checkpoints" / "last.pt"
+    def __init__(self, run_dir, ckpt_dir, data_dir, steps=6000):
+        self.run_dir = Path(run_dir)
+        self.data_dir = Path(data_dir)
+        self.last_ckpt = Path(ckpt_dir) / "last.pt"
         self.steps = steps
         self.bigram = None
         self._sample = {"key": None, "body": None}
@@ -60,15 +60,26 @@ class Dashboard:
         finished = final.exists() and log.exists() and final.stat().st_mtime >= log.stat().st_mtime - 5
         age = time.time() - log.stat().st_mtime if log.exists() else None
         state = "finished" if finished else ("training" if age is not None and age < 600 else "waiting")
-        return {"rows": rows, "steps": self.steps, "bigram": self.bigram, "state": state,
-                "log_age_s": age, "prompt": PROMPT}
+        about = self.about()
+        return {"rows": rows, "steps": about.get("steps", self.steps), "bigram": self.bigram, "state": state,
+                "log_age_s": age, "prompt": about["prompt"], "about": about}
+
+    def about(self):
+        """What this run is: written by training to run.json (runs before 0.2 did not write one)."""
+        info = dict(DEFAULT_ABOUT)
+        try:
+            info.update(json.loads((self.run_dir / "run.json").read_text(encoding="utf-8")))
+        except (OSError, ValueError):
+            pass
+        return info
 
     def sample(self):
         """Text from the newest checkpoint, regenerated only when the checkpoint changes."""
         step0_path = self.run_dir / "sample_step0.txt"
         step0 = step0_path.read_text(encoding="utf-8") if step0_path.exists() else None
+        prompt = self.about()["prompt"]
         if not self.last_ckpt.exists():
-            return {"step": None, "text": None, "step0": step0, "prompt": PROMPT}
+            return {"step": None, "text": None, "step0": step0, "prompt": prompt}
         key = self.last_ckpt.stat().st_mtime
         with self._lock:
             if self._sample["key"] != key:
@@ -79,16 +90,16 @@ class Dashboard:
                 torch.set_num_threads(2)
                 t0 = time.time()
                 r = Runner(self.last_ckpt, self.data_dir / "tokenizer.json", device="cpu")
-                text = r.generate(PROMPT, max_tokens=90, temperature=0.8, top_k=50, seed=0)
+                text = r.generate(prompt, max_tokens=90, temperature=0.8, top_k=50, seed=0)
                 self._sample = {"key": key, "body": {"step": r.ckpt["step"], "text": text,
                                                      "seconds": round(time.time() - t0, 1)}}
             body = dict(self._sample["body"])
-        body.update(step0=step0, prompt=PROMPT)
+        body.update(step0=step0, prompt=prompt)
         return body
 
 
-def serve(root, port=8777, preset="small", steps=6000):
-    dash = Dashboard(root, preset, steps)
+def serve(run_dir, ckpt_dir, data_dir, port=8777, steps=6000):
+    dash = Dashboard(run_dir, ckpt_dir, data_dir, steps)
 
     class Handler(BaseHTTPRequestHandler):
         def _send(self, code, body, ctype):

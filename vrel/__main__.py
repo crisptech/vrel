@@ -13,6 +13,23 @@ from . import __version__
 ROOT = Path(__file__).resolve().parent.parent
 DATA = ROOT / "data"
 
+BOOKS = {"data": DATA, "ckpt": ROOT / "checkpoints", "steps": 6000, "batch": 32, "lr": 6e-4, "warmup": 200,
+         "eval_every": 250, "prompt": "It was a dark and stormy night",
+         "dataset": "67 public-domain novels", "trained_on": "public-domain books from Project Gutenberg"}
+STORIES = {"data": DATA / "stories", "ckpt": ROOT / "checkpoints" / "stories", "steps": 20000, "batch": 16,
+           "lr": 8e-4, "warmup": 500, "eval_every": 500, "prompt": "Once upon a time",
+           "dataset": "2.7 million short stories",
+           "trained_on": "TinyStories: short, simple stories written by GPT-4 (CDLA-Sharing-1.0)"}
+# What each preset trains on and how. The model shapes themselves live in model.PRESETS.
+RUNS = {
+    "small": BOOKS,
+    # Quick tests save to their own folder so they never overwrite a real model.
+    "tiny": {**BOOKS, "ckpt": ROOT / "checkpoints" / "tiny", "steps": 200, "eval_every": 50},
+    "stories": STORIES,
+    "stories-tiny": {**STORIES, "ckpt": ROOT / "checkpoints" / "stories-tiny", "steps": 200, "eval_every": 50},
+}
+DEFAULT = "stories"
+
 
 def cmd_prepare(a):
     from .data import HOST, MIRRORS, clean_all, fetch, read_book_ids
@@ -44,29 +61,54 @@ def cmd_tokenizer(a):
           f"({chars / (n_train + n_val):.2f} bytes per token)")
 
 
+def cmd_stories(a):
+    from . import stories
+
+    folder = STORIES["data"]
+    missing = [n for n, size in stories.FILES.values()
+               if not (folder / n).exists() or (folder / n).stat().st_size != size]
+    if missing:
+        if not a.download:
+            sys.exit(f"missing {', '.join(missing)} in {folder}. Run again with --download to fetch them "
+                     "(about 2.25 GB from huggingface.co).")
+        stories.download(folder)
+    stories.build(folder, vocab=a.vocab, sample_chars=a.sample_chars, workers=a.workers)
+
+
 def cmd_bigram(a):
     from .bigram import bigram_loss
     from .data import load_bin
     from .tokenizer import Tokenizer
 
-    tok = Tokenizer.load(DATA / "tokenizer.json")
-    loss = bigram_loss(load_bin(DATA / "train.bin"), load_bin(DATA / "val.bin"), tok.vocab_size)
+    d = RUNS[a.preset]["data"]
+    tok = Tokenizer.load(d / "tokenizer.json")
+    loss = bigram_loss(load_bin(d / "train.bin"), load_bin(d / "val.bin"), tok.vocab_size)
+    (d / "bigram.json").write_text(json.dumps({"bigram_val_loss": loss, "perplexity": math.exp(loss)}))
     print(json.dumps({"bigram_val_loss": round(loss, 4), "perplexity": round(math.exp(loss), 1)}))
 
 
 def cmd_train(a):
     from .train import train
 
-    summary = train(data_dir=DATA, out_dir=ROOT / "checkpoints", run_dir=ROOT / "runs" / a.preset,
-                    preset=a.preset, steps=a.steps, batch_size=a.batch_size, lr=a.lr,
-                    eval_every=a.eval_every, resume=a.resume)
+    r = RUNS[a.preset]
+    summary = train(data_dir=r["data"], out_dir=r["ckpt"], run_dir=ROOT / "runs" / a.preset, preset=a.preset,
+                    steps=a.steps or r["steps"], batch_size=a.batch_size or r["batch"], lr=a.lr or r["lr"],
+                    min_lr=(a.lr or r["lr"]) / 10, warmup=r["warmup"], eval_every=a.eval_every or r["eval_every"],
+                    resume=a.resume, prompt=r["prompt"],
+                    about={"dataset": r["dataset"], "trained_on": r["trained_on"]})
     print(json.dumps(summary, indent=2))
+
+
+def _paths(a):
+    r = RUNS[a.preset]
+    return Path(a.checkpoint or r["ckpt"] / "vrel.pt"), Path(a.tokenizer or r["data"] / "tokenizer.json")
 
 
 def cmd_generate(a):
     from .generate import Runner
 
-    r = Runner(a.checkpoint, a.tokenizer)
+    ckpt, tok = _paths(a)
+    r = Runner(ckpt, tok)
     sys.stdout.write(a.prompt)
     sys.stdout.flush()
 
@@ -81,7 +123,8 @@ def cmd_generate(a):
 def cmd_stats(a):
     import torch
 
-    ck = torch.load(a.checkpoint, map_location="cpu", weights_only=True)
+    ckpt, _ = _paths(a)
+    ck = torch.load(ckpt, map_location="cpu", weights_only=True)
     params = sum(t.numel() for t in ck["model"].values() if t.dtype.is_floating_point)
     print(json.dumps({"config": ck["config"], "step": ck["step"], "params": params,
                       "tokenizer": ck["tokenizer"], "summary": ck.get("extra", {})}, indent=2))
@@ -90,7 +133,8 @@ def cmd_stats(a):
 def cmd_export(a):
     import torch
 
-    ck = torch.load(a.checkpoint, map_location="cpu", weights_only=True)
+    ckpt, tok = _paths(a)
+    ck = torch.load(ckpt, map_location="cpu", weights_only=True)
     out = Path(a.out or ROOT / "models" / f"vrel-{__version__}")
     if out.exists():
         shutil.rmtree(out)
@@ -98,7 +142,7 @@ def cmd_export(a):
     for src in (ROOT / "vrel").glob("*.py"):  # self-contained: the code travels with the weights
         shutil.copy2(src, out / "vrel" / src.name)
     torch.save({k: ck[k] for k in ("model", "config", "step", "val_loss", "tokenizer", "extra")}, out / "vrel.pt")
-    shutil.copy2(a.tokenizer, out / "tokenizer.json")
+    shutil.copy2(tok, out / "tokenizer.json")
     extra = ck.get("extra", {})
     manifest = {
         "name": "Vrel",
@@ -110,7 +154,7 @@ def cmd_export(a):
         "params": extra.get("params"),
         "context": ck["config"]["context"],
         "val_loss": round(extra.get("val_loss", ck["val_loss"]), 4),
-        "trained_on": "public-domain books from Project Gutenberg",
+        "trained_on": extra.get("trained_on", RUNS[a.preset]["trained_on"]),
     }
     (out / "model.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
     size = sum(p.stat().st_size for p in out.rglob("*") if p.is_file())
@@ -120,15 +164,24 @@ def cmd_export(a):
 def cmd_watch(a):
     from .watch import serve
 
-    serve(ROOT, port=a.port, preset=a.preset, steps=a.steps)
+    r = RUNS[a.preset]
+    serve(ROOT / "runs" / a.preset, r["ckpt"], r["data"], port=a.port, steps=a.steps or r["steps"])
 
 
 def main(argv=None):
     p = argparse.ArgumentParser(prog="vrel", description="Vrel: a small language model built from scratch.")
     p.add_argument("--version", action="version", version=f"vrel {__version__}")
     sub = p.add_subparsers(dest="cmd", required=True)
+    presets = list(RUNS)
 
-    s = sub.add_parser("prepare", help="download and clean the training books")
+    s = sub.add_parser("stories", help="build the TinyStories training data (tokenizer and token files)")
+    s.add_argument("--download", action="store_true", help="download missing files (about 2.25 GB)")
+    s.add_argument("--vocab", type=int, default=4096, help="vocabulary size")
+    s.add_argument("--sample-chars", type=int, default=20_000_000, help="characters to learn the tokenizer from")
+    s.add_argument("--workers", type=int, default=None, help="encoding processes (default: half your CPU, max 6)")
+    s.set_defaults(fn=cmd_stories)
+
+    s = sub.add_parser("prepare", help="download and clean the 0.1 training books")
     s.add_argument("--books", default=DATA / "books.txt", help="file with one Gutenberg book ID per line")
     s.add_argument("--delay", type=float, default=2.0, help="seconds to wait between downloads")
     s.add_argument("--timeout", type=float, default=60.0, help="seconds to wait on a stalled download")
@@ -137,35 +190,38 @@ def main(argv=None):
                         "(by default the mirrors are fallbacks)")
     s.set_defaults(fn=cmd_prepare)
 
-    s = sub.add_parser("tokenizer", help="train the tokenizer and encode the books into token files")
+    s = sub.add_parser("tokenizer", help="train the tokenizer and encode the 0.1 books into token files")
     s.add_argument("--vocab", type=int, default=8192, help="vocabulary size")
     s.add_argument("--sample-chars", type=int, default=5_000_000, help="characters of text to learn merges from")
     s.set_defaults(fn=cmd_tokenizer)
 
     s = sub.add_parser("bigram", help="score the bigram baseline on the validation set")
+    s.add_argument("--preset", choices=presets, default=DEFAULT, help="which dataset")
     s.set_defaults(fn=cmd_bigram)
 
     s = sub.add_parser("train", help="train Vrel")
-    s.add_argument("--preset", choices=["small", "tiny"], default="small", help="model size")
-    s.add_argument("--steps", type=int, default=6000)
-    s.add_argument("--batch-size", type=int, default=32)
-    s.add_argument("--lr", type=float, default=6e-4, help="peak learning rate")
-    s.add_argument("--eval-every", type=int, default=250)
-    s.add_argument("--resume", action="store_true", help="continue from checkpoints/last.pt")
+    s.add_argument("--preset", choices=presets, default=DEFAULT,
+                   help="stories (0.2, default), small (0.1 books), or a -tiny version for a quick test")
+    s.add_argument("--steps", type=int, default=None, help="training rounds (default depends on the preset)")
+    s.add_argument("--batch-size", type=int, default=None)
+    s.add_argument("--lr", type=float, default=None, help="peak learning rate")
+    s.add_argument("--eval-every", type=int, default=None)
+    s.add_argument("--resume", action="store_true", help="continue from the preset's last.pt")
     s.set_defaults(fn=cmd_train)
 
     s = sub.add_parser("watch", help="live training dashboard in your browser")
     s.add_argument("--port", type=int, default=8777)
-    s.add_argument("--preset", choices=["small", "tiny"], default="small", help="which run to watch")
-    s.add_argument("--steps", type=int, default=6000, help="total steps of the run, for the progress bar")
+    s.add_argument("--preset", choices=presets, default=DEFAULT, help="which run to watch")
+    s.add_argument("--steps", type=int, default=None, help="total rounds, if the run did not record it")
     s.set_defaults(fn=cmd_watch)
 
     for name, fn, hlp in (("generate", cmd_generate, "write text from a prompt"),
                           ("stats", cmd_stats, "show what is inside a checkpoint"),
                           ("export", cmd_export, "package the model so other apps can load it")):
         s = sub.add_parser(name, help=hlp)
-        s.add_argument("--checkpoint", default=ROOT / "checkpoints" / "vrel.pt")
-        s.add_argument("--tokenizer", default=DATA / "tokenizer.json")
+        s.add_argument("--preset", choices=presets, default=DEFAULT, help="which trained model")
+        s.add_argument("--checkpoint", default=None, help="checkpoint file (default: the preset's vrel.pt)")
+        s.add_argument("--tokenizer", default=None, help="tokenizer file (default: the preset's)")
         if name == "generate":
             s.add_argument("--prompt", default="", help="text for Vrel to continue")
             s.add_argument("--max-tokens", type=int, default=200)

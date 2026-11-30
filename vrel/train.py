@@ -1,6 +1,7 @@
 """The training loop: show Vrel real text, measure how wrong it was, nudge every weight."""
 
 import csv
+import json
 import math
 import time
 from contextlib import nullcontext
@@ -86,7 +87,7 @@ def save_checkpoint(path, model, opt, step, val_loss, tok, extra=None, with_opti
 
 def train(data_dir="data", out_dir="checkpoints", run_dir="runs", preset="small", steps=6000,
           batch_size=32, lr=6e-4, min_lr=6e-5, warmup=200, weight_decay=0.1, grad_clip=1.0,
-          eval_every=250, seed=1337, resume=False, prompt="It was a dark and stormy night", log=print):
+          eval_every=250, seed=1337, resume=False, prompt="It was a dark and stormy night", about=None, log=print):
     device = "cuda" if torch.cuda.is_available() else "cpu"
     torch.set_num_threads(4)  # keep CPU use modest; the GPU does the heavy work
     torch.manual_seed(seed)
@@ -113,6 +114,10 @@ def train(data_dir="data", out_dir="checkpoints", run_dir="runs", preset="small"
         rng = np.random.default_rng(seed + start_step)
         log(f"resumed from step {start_step}")
 
+    about = dict(about or {})
+    run_info = {"preset": preset, "params": model.num_params(), "batch": batch_size, "context": cfg.context,
+                "steps": steps, "tokens_per_step": batch_size * cfg.context, "prompt": prompt, **about}
+    (run_dir / "run.json").write_text(json.dumps(run_info, indent=2), encoding="utf-8")
     log(f"device {device}, {model.num_params():,} parameters, "
         f"{len(train_data):,} train tokens, {len(val_data):,} val tokens")
 
@@ -182,6 +187,8 @@ def train(data_dir="data", out_dir="checkpoints", run_dir="runs", preset="small"
         "tokens_per_s": tokens_done / train_time if train_time else 0.0,
         "peak_gpu_mb": torch.cuda.max_memory_allocated() / 2**20 if device == "cuda" else 0.0,
     }
+    if about.get("trained_on"):
+        summary["trained_on"] = about["trained_on"]
     best["extra"] = summary
     torch.save(best, best_path)
     log(f"done: best step {best['step']}, val loss {final_val:.4f} (perplexity {math.exp(final_val):.1f})")

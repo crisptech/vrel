@@ -46,11 +46,26 @@ def sample(model, tok, prompt="", max_tokens=200, temperature=0.8, top_k=50, see
             if on_token is not None:
                 on_token(piece)
 
+    ctx = model.cfg.context
+    cache, pos = None, 0
+
+    def prefill(window):
+        """Fill a fresh KV cache with `window` and return the logits for the next token."""
+        nonlocal cache, pos
+        cache = model.new_cache()
+        pos = window.size(1)
+        return model(window, cache=cache, offset=0)[0][:, -1, :]
+
+    if model.v2:
+        next_logits = prefill(idx[:, -ctx:])
+
     for _ in range(max_tokens):
         if should_stop is not None and should_stop():
             break
-        logits, _ = model(idx[:, -model.cfg.context:])
-        logits = logits[:, -1, :].float()
+        if model.v2:
+            logits = next_logits.float()
+        else:  # 0.1 architecture: no cache, re-read the whole window every step
+            logits = model(idx[:, -ctx:])[0][:, -1, :].float()
         if temperature <= 0:
             nxt = logits.argmax(dim=-1, keepdim=True)
         else:
@@ -64,6 +79,12 @@ def sample(model, tok, prompt="", max_tokens=200, temperature=0.8, top_k=50, see
             break
         idx = torch.cat([idx, nxt], dim=1)
         emit(decoder.decode(tok.token_bytes(t)))
+        if model.v2:
+            if pos + 1 > ctx:  # window full: restart the cache from the most recent half
+                next_logits = prefill(idx[:, -(ctx // 2):])
+            else:  # only the new token goes through the model; earlier ones come from the cache
+                next_logits = model(nxt, cache=cache, offset=pos)[0][:, -1, :]
+                pos += 1
     emit(decoder.decode(b"", final=True))
     model.train(was_training)
     return "".join(out)

@@ -119,9 +119,9 @@
   <section class="card">
     <h2>How Vrel learns</h2>
     <div class="how" style="margin-top:12px">
-      <div><div class="n">1</div><p><b>It reads a passage</b> from one of 67 classic novels and, at every point, guesses the next piece of a word.</p></div>
-      <div><div class="n">2</div><p><b>It checks the real answer</b> and nudges its 14 million internal numbers so the right answer gets a bit more likely next time.</p></div>
-      <div><div class="n">3</div><p><b>It repeats this 6,000 times.</b> Each round covers 32 passages. Nobody tells it grammar or spelling; it works them out from reading.</p></div>
+      <div><div class="n">1</div><p><b>It reads a passage</b> from <span class="ab-dataset">its training text</span> and, at every point, guesses the next piece of a word.</p></div>
+      <div><div class="n">2</div><p><b>It checks the real answer</b> and nudges its <span class="ab-params">millions of</span> internal numbers so the right answer gets a bit more likely next time.</p></div>
+      <div><div class="n">3</div><p><b>It repeats this <span class="ab-steps">thousands of</span> times.</b> Each round covers <span class="ab-batch">a batch of</span> passages. Nobody tells it grammar or spelling; it works them out from reading.</p></div>
     </div>
   </section>
 
@@ -175,7 +175,7 @@
     <details>
       <summary>Words on this page, explained</summary>
       <dl>
-        <dt>Round</dt><dd>One training step: Vrel reads 32 passages, checks every guess, and adjusts itself once.</dd>
+        <dt>Round</dt><dd>One training step: Vrel reads <span class="ab-batch">a batch of</span> passages, checks every guess, and adjusts itself once.</dd>
         <dt>Words it's torn between</dt><dd>How spread out its guesses are. "100" means it is about as unsure as picking among 100 equally likely words. Experts call this perplexity; the chart's hover also shows the raw "loss" score.</dd>
         <dt>Pages it has never seen</dt><dd>The last 5% of every book is kept aside and never used for learning, so it is a fair test.</dd>
         <dt>Word-pair method</dt><dd>A much simpler model that only looks at the previous word. Beating it shows Vrel uses more of the context.</dd>
@@ -192,7 +192,7 @@
 
 <script>
 const $ = (id) => document.getElementById(id);
-const TOKENS_PER_ROUND = 32 * 256;
+let TOKENS_PER_ROUND = 32 * 256;
 const css = (v) => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
 const words = (loss) => Math.round(Math.exp(loss));
 const num = (x) => x.toLocaleString();
@@ -292,7 +292,17 @@ function drawChart() {
   hit.addEventListener("mouseleave", () => { tip.style.opacity = 0; cross.setAttribute("opacity", 0); dots.forEach(d => d.setAttribute("opacity", 0)); });
 }
 
+function fillAbout(a) {
+  const set = (cls, text) => document.querySelectorAll("." + cls).forEach(n => n.textContent = text);
+  if (a.dataset) set("ab-dataset", a.dataset);
+  if (a.params) set("ab-params", `${Math.round(a.params / 1e6)} million`);
+  if (a.batch) set("ab-batch", num(a.batch));
+  set("ab-steps", num(status.steps));
+  if (a.tokens_per_step) TOKENS_PER_ROUND = a.tokens_per_step;
+}
+
 function render() {
+  if (status.about) fillAbout(status.about);
   const rows = status.rows, last = rows[rows.length - 1], first = rows[0];
   const stateText = { training: "Training now", finished: "Finished", waiting: "Waiting for training" }[status.state];
   $("state").dataset.state = status.state; $("state-text").textContent = stateText;
