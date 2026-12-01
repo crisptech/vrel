@@ -1,3 +1,3 @@
 """Vrel: a small language model built from scratch."""
 
-__version__ = "0.3.0"
+__version__ = "0.3.1"

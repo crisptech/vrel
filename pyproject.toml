@@ -1,6 +1,6 @@
 [project]
 name = "vrel"
-version = "0.3.0"
+version = "0.3.1"
 description = "A small language model built from scratch."
 authors = [{ name = "Crisp Tech" }]
 license = { text = "MIT" }

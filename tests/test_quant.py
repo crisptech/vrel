@@ -43,16 +43,17 @@ def test_int8_export_is_a_quarter_size_and_loads_through_the_contract(tmp_path):
     assert len(load(tmp_path / "i8", device="cpu").generate("Once", max_tokens=20, seed=1)) > 0
 
 
-def test_each_model_exports_under_its_own_name(tmp_path):
-    from vrel import __version__
+def test_each_model_exports_under_its_own_version(tmp_path):
     from vrel.__main__ import export_dir
 
-    assert export_dir("stories").name == f"vrel-{__version__}"
-    assert export_dir("mini").name == f"vrel-mini-{__version__}"  # never overwrites the bigger model's export
+    # The model's own version, whichever version of this code exports it, so exports never overwrite each other.
+    assert [export_dir(p).name for p in ("small", "stories", "mini")] == ["vrel-0.1.0", "vrel-0.2.0", "vrel-0.3.0"]
     tok = Tokenizer.train("Once upon a time there was a cat who liked milk. " * 40, 300)
     tok.save(tmp_path / "tok.json")
     m = Vrel(make_config("stories-tiny", vocab_size=tok.vocab_size, n_layer=1, d_model=64, n_head=2))
     save_checkpoint(tmp_path / "m.pt", m, None, 10, 1.0, tok, extra={"params": m.num_params()}, with_optimizer=False)
-    main(["export", "--preset", "mini", "--checkpoint", str(tmp_path / "m.pt"), "--tokenizer", str(tmp_path / "tok.json"),
-          "--out", str(tmp_path / "e")])
-    assert json.loads((tmp_path / "e" / "model.json").read_text())["name"] == "Vrel Mini"
+    for preset, version in (("stories", "0.2.0"), ("mini", "0.3.0")):
+        main(["export", "--preset", preset, "--checkpoint", str(tmp_path / "m.pt"),
+              "--tokenizer", str(tmp_path / "tok.json"), "--out", str(tmp_path / preset)])
+        manifest = json.loads((tmp_path / preset / "model.json").read_text())
+        assert (manifest["name"], manifest["version"]) == ("Vrel", version)

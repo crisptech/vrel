@@ -9,6 +9,15 @@ weights and no outside model code are used. Every learned weight comes from our 
 You give it the start of a story and it keeps writing: simple children's stories with characters, dialogue, a
 problem and an ending.
 
+## What Vrel is (and is not)
+
+Vrel is a working language model, built and trained from nothing, and it is tiny: 14 to 28 million parameters,
+thousands of times smaller than the models behind chat assistants. It does one thing: it continues text in the
+style it learned. Vrel 0.2 and 0.3 write simple children's stories; Vrel 0.1 writes rambling 19th-century prose.
+It cannot answer questions, follow instructions, hold a conversation or tell you facts, so it is not useful for
+real tasks. What it is good for is showing, with real numbers, how a language model is built and how it learns,
+and as a starting point for building your own.
+
 ## What is ours
 
 | Piece | File |
@@ -32,7 +41,7 @@ in. The tests do use PyTorch's versions as a reference, to prove our math gives 
 
 ## Model
 
-| | Vrel Mini | Vrel 0.2 | Vrel 0.1 |
+| | Vrel 0.3 | Vrel 0.2 | Vrel 0.1 |
 |---|---|---|---|
 | Parameters | 13,964,928 | 27,795,968 | 13,891,584 |
 | Layers / heads / width | 7 / 6 / 384 | 8 / 8 / 512 | 6 / 6 / 384 |
@@ -52,8 +61,8 @@ roughly "how many words the model is torn between" when it guesses the next one.
 |---|---|---|
 | Random weights (before training) | 8.436 | 4,611 |
 | Bigram baseline (counts which token follows which) | 3.514 | 33.6 |
-| **Vrel v0.2.0** | **1.278** | **3.6** |
-| **Vrel Mini (v0.3.0)**, half the size | **1.303** | **3.7** |
+| **Vrel 0.2** | **1.278** | **3.6** |
+| **Vrel 0.3**, half the size of 0.2 | **1.303** | **3.7** |
 
 | Training run | |
 |---|---|
@@ -104,22 +113,30 @@ math, so the cache barely changes it there.
 
 ![The Vrel training dashboard after the v0.2.0 run](docs/dashboard.jpg)
 
-The trained weights are not stored in this repo. Run the steps under Usage to train your own copy (about 2.5 hours
-on an RTX 4060).
+### Download a trained model
 
-## Vrel Mini: half the size, nearly the same (v0.3.0)
+The trained weights are not stored in this repo, but every version is ready to download (8-bit, 13 to 26 MB):
 
-Vrel Mini has half of Vrel 0.2's numbers (14.0M instead of 27.8M) and writes stories almost as well. It reads the
+- [GitHub releases](https://github.com/crisptech/vrel/releases): `vrel-0.3.0.zip`, `vrel-0.2.0.zip`, `vrel-0.1.0.zip`
+- [Hugging Face](https://huggingface.co/crisptechdev/vrel): one folder per version
+
+Each download is a self-contained folder that [Lyss](https://github.com/crisptech/lyss) runs as is: unzip it into
+Lyss's models folder and type `lyss`. To train your own copy instead, follow Usage below (about 2.5 hours per
+model on an RTX 4060).
+
+## Vrel 0.3: half the size, nearly the same
+
+Vrel 0.3 has half of Vrel 0.2's numbers (14.0M instead of 27.8M) and writes stories almost as well. It reads the
 same stories as 0.2, but it also learns from 0.2 itself. For every word, 0.2 does not just say "the next word was
 *dog*". It says "*dog* most likely, *cat* close behind, *car* unlikely", which teaches far more per round than the
-right answer alone. This is called distillation. The teacher is our own model, so Mini is still 100% ours.
+right answer alone. This is called distillation. The teacher is our own model, so Vrel 0.3 is still 100% ours.
 
 The teacher is what makes the small size work. The same 14M model trained for 2,000 rounds reached perplexity 6.0
 on the stories alone and 5.4 with 0.2 as its teacher.
 
-Mini against 0.2, measured on the same machine in the same run:
+Vrel 0.3 against 0.2, measured on the same machine in the same run:
 
-| | Vrel Mini | Vrel 0.2 |
+| | Vrel 0.3 | Vrel 0.2 |
 |---|---|---|
 | Validation loss (27,630 held-out stories) | 1.303 (perplexity 3.7) | 1.278 (perplexity 3.6) |
 | Exported folder, 8-bit | 14.2 MB | 28.1 MB |
@@ -133,7 +150,7 @@ Mini against 0.2, measured on the same machine in the same run:
 Speed is the median of 3 runs of 400 tokens, one story at a time, with the KV cache. Real held-out stories score
 9.3% on the 12-word check, so neither model copies more than real stories share with each other.
 
-A Mini story (seed 3):
+A Vrel 0.3 story (seed 3):
 
 > **The dog found a box in the park.** He wanted to see what was inside. He barked and ran around the box, trying to
 > open it. But he couldn't get it out. Then, he saw a ball. He wanted to play with it. He tried to kick it with his
@@ -144,7 +161,7 @@ It makes the same kinds of mistakes as 0.2, slightly more often: a sentence that
 and Tom played with his friends, and his knee did not heal anymore"), or a mom who calls her daughter "the best
 sister ever".
 
-To train it, train Vrel 0.2 first (it is the teacher), then Mini:
+To train it, train Vrel 0.2 first (it is the teacher), then Vrel 0.3 with the `mini` preset:
 
 ```powershell
 python -m vrel train
@@ -195,8 +212,8 @@ sample runs on the CPU, so it does not slow training. It updates every 3 seconds
 
 Every command takes `--preset` to pick which model it works on:
 
-- `stories` (default): Vrel 0.2 on TinyStories.
-- `mini`: Vrel Mini, half the size, learning from the trained `stories` model.
+- `stories` (default): Vrel 0.2 on TinyStories (the teacher for Vrel 0.3).
+- `mini`: Vrel 0.3, half the size of 0.2, learning from the trained `stories` model.
 - `small`: Vrel 0.1 on the public-domain books. Get the data with `python -m vrel prepare`, then
   `python -m vrel tokenizer`.
 - `stories-tiny` and `tiny`: very small versions for a quick test (200 steps, under a minute). They save to their
@@ -218,9 +235,10 @@ Useful options:
 - `generate --temperature 0.8 --top-k 50 --max-tokens 200 --seed 1`: lower temperature is safer, higher is wilder;
   the same seed and prompt always give the same text.
 - `stats`: show what is inside a checkpoint.
-- `export`: write `models/vrel-<version>/` (or `models/vrel-mini-<version>/` for Mini), a self-contained folder
-  (code, weights, tokenizer, `model.json`) that other apps can load. Weights are stored as 8-bit numbers, a quarter
-  of the size: on Vrel 0.2 the validation loss went from 1.2779 to 1.2780, and on Mini from 1.3034 to 1.3035.
+- `export`: write `models/vrel-<model version>/` (for example `models/vrel-0.3.0/` with `--preset mini`), a
+  self-contained folder (code, weights, tokenizer, `model.json`) that other apps can load. Each export is labeled
+  with its model's own version, whichever version of this code exports it. Weights are stored as 8-bit numbers, a quarter
+  of the size: on Vrel 0.2 the validation loss went from 1.2779 to 1.2780, and on Vrel 0.3 from 1.3034 to 1.3035.
   `--format float32` keeps the full size.
 
 Run `python -m vrel <command> --help` for every option.

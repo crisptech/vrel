@@ -15,21 +15,25 @@ DATA = ROOT / "data"
 
 BOOKS = {"data": DATA, "ckpt": ROOT / "checkpoints", "steps": 6000, "batch": 32, "lr": 6e-4, "warmup": 200,
          "eval_every": 250, "prompt": "It was a dark and stormy night",
-         "dataset": "67 public-domain novels", "trained_on": "public-domain books from Project Gutenberg"}
+         "dataset": "67 public-domain novels", "trained_on": "public-domain books from Project Gutenberg",
+         "model_version": "0.1.0"}
 STORIES = {"data": DATA / "stories", "ckpt": ROOT / "checkpoints" / "stories", "steps": 20000, "batch": 16,
            "lr": 8e-4, "warmup": 500, "eval_every": 500, "prompt": "Once upon a time",
            "dataset": "2.7 million short stories",
-           "trained_on": "TinyStories: short, simple stories written by GPT-4 (CDLA-Sharing-1.0)"}
-# What each preset trains on and how. The model shapes themselves live in model.PRESETS.
+           "trained_on": "TinyStories: short, simple stories written by GPT-4 (CDLA-Sharing-1.0)",
+           "model_version": "0.2.0"}
+# What each preset trains on and how, and which Vrel it makes. The model shapes themselves live in model.PRESETS.
 RUNS = {
     "small": BOOKS,
     # Quick tests save to their own folder so they never overwrite a real model.
-    "tiny": {**BOOKS, "ckpt": ROOT / "checkpoints" / "tiny", "steps": 200, "eval_every": 50},
+    "tiny": {**BOOKS, "ckpt": ROOT / "checkpoints" / "tiny", "steps": 200, "eval_every": 50,
+             "model_version": "0.1.0-tiny"},
     "stories": STORIES,
-    "stories-tiny": {**STORIES, "ckpt": ROOT / "checkpoints" / "stories-tiny", "steps": 200, "eval_every": 50},
-    # Half the size of "stories", learning from the trained "stories" model as well as from the text.
+    "stories-tiny": {**STORIES, "ckpt": ROOT / "checkpoints" / "stories-tiny", "steps": 200, "eval_every": 50,
+                     "model_version": "0.2.0-tiny"},
+    # Vrel 0.3: half the size of "stories", learning from the trained "stories" model as well as from the text.
     "mini": {**STORIES, "ckpt": ROOT / "checkpoints" / "mini", "teacher": ROOT / "checkpoints" / "stories" / "vrel.pt",
-             "distill": 0.5, "model_name": "Vrel Mini"},
+             "distill": 0.5, "model_version": "0.3.0"},
 }
 DEFAULT = "stories"
 
@@ -140,9 +144,8 @@ def cmd_stats(a):
 
 
 def export_dir(preset):
-    """models/vrel-<version>, or models/vrel-mini-<version> for Vrel Mini, so exports never overwrite each other."""
-    name = RUNS[preset].get("model_name", "Vrel")
-    return ROOT / "models" / f"{name.lower().replace(' ', '-')}-{__version__}"
+    """models/vrel-<the model's own version>, so exports of different models never overwrite each other."""
+    return ROOT / "models" / f"vrel-{RUNS[preset]['model_version']}"
 
 
 def cmd_export(a):
@@ -167,8 +170,8 @@ def cmd_export(a):
     shutil.copy2(tok, out / "tokenizer.json")
     extra = ck.get("extra", {})
     manifest = {
-        "name": RUNS[a.preset].get("model_name", "Vrel"),
-        "version": __version__,
+        "name": "Vrel",
+        "version": RUNS[a.preset]["model_version"],  # the model's version, not this code's
         "kind": "text-generator",
         "entry": "vrel.generate:load",
         "weights": "vrel.pt",
@@ -223,7 +226,7 @@ def main(argv=None):
 
     s = sub.add_parser("train", help="train Vrel")
     s.add_argument("--preset", choices=presets, default=DEFAULT,
-                   help="stories (0.2, default), mini (half the size, learns from stories), small (0.1 books), "
+                   help="stories (Vrel 0.2, default), mini (Vrel 0.3: half the size, learns from 0.2), small (Vrel 0.1 books), "
                         "or a -tiny version for a quick test")
     s.add_argument("--steps", type=int, default=None, help="training rounds (default depends on the preset)")
     s.add_argument("--batch-size", type=int, default=None)
@@ -231,7 +234,7 @@ def main(argv=None):
     s.add_argument("--eval-every", type=int, default=None)
     s.add_argument("--resume", action="store_true", help="continue from the preset's last.pt")
     s.add_argument("--teacher", default=None,
-                   help="checkpoint to learn from as well as the text (mini uses the stories model); 'none' to skip")
+                   help="checkpoint to learn from as well as the text (mini learns from Vrel 0.2); 'none' to skip")
     s.add_argument("--distill", type=float, default=None, help="share of the loss from the teacher, 0 to 1 (default 0.5)")
     s.add_argument("--name", default=None, help="save under runs/NAME and checkpoints/NAME instead of the preset's folders")
     s.set_defaults(fn=cmd_train)
@@ -256,7 +259,7 @@ def main(argv=None):
             s.add_argument("--top-k", type=int, default=50, help="only sample from the k likeliest tokens")
             s.add_argument("--seed", type=int, default=None, help="same seed + prompt = same text")
         if name == "export":
-            s.add_argument("--out", default=None, help="output folder (default models/vrel-<version>, or models/vrel-mini-<version> for mini)")
+            s.add_argument("--out", default=None, help="output folder (default models/vrel-<model version>, such as models/vrel-0.3.0)")
             s.add_argument("--format", choices=("int8", "float32"), default="int8",
                            help="int8 (default) is a quarter of the size with the same quality")
         s.set_defaults(fn=fn)

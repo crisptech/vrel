@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## 0.3.1 - 2026-11-30
+
+- The 14M model is now called Vrel 0.3 (it was released as "Vrel Mini"). Same weights, same results. Its preset is still `mini`.
+- Every trained version (0.1, 0.2 and 0.3) can be downloaded, ready to run in Lyss, from the GitHub releases and from Hugging Face (huggingface.co/crisptechdev/vrel). The README says what Vrel can and cannot do.
+- Fixed: exports are labeled with the model's own version. Exporting Vrel 0.2 with newer code used to label it 0.3.0; now `export` writes `models/vrel-0.1.0/`, `models/vrel-0.2.0/` or `models/vrel-0.3.0/` with the matching version in `model.json`.
+
 ## 0.3.0 - 2026-11-30
 
 Vrel Mini: half the size of Vrel 0.2, nearly the same stories.
